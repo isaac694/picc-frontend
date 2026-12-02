@@ -96,4 +96,55 @@ export function parseCsv(text: string): Array<Record<string, string>> {
   return body.map((values) => Object.fromEntries(header.map((name, index) => [name.trim(), (values[index] || '').trim()])));
 }
 
+export type SpreadsheetRow = { rowNumber: number; cells: Record<string, string> };
+
+/** Column headings compared loosely: case, extra spaces and a trailing "*" are ignored. */
+export const normalizeHeading = (value: string) => value.replace(/\*/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+const pad = (value: number) => String(value).padStart(2, '0');
+
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  // Excel stores dates without a time zone; read-excel-file returns them as UTC midnight.
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? '' : `${value.getUTCFullYear()}-${pad(value.getUTCMonth() + 1)}-${pad(value.getUTCDate())}`;
+  }
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (typeof value === 'number') return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(10)));
+  return String(value).trim();
+}
+
+/**
+ * Reads an Excel (.xlsx) or CSV file into rows keyed by column heading. The first non-empty row is the
+ * heading row; `rowNumber` is the row's number as shown in Excel, for error messages.
+ */
+export async function readSpreadsheetRows(file: File): Promise<SpreadsheetRow[]> {
+  const name = file.name.toLowerCase();
+  let grid: unknown[][];
+  if (name.endsWith('.xlsx') || file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+    const { readSheet } = await import('read-excel-file/browser');
+    grid = (await readSheet(file)) as unknown[][];
+  } else if (name.endsWith('.xls')) {
+    throw new Error('Old .xls files cannot be read. In Excel choose File > Save As > Excel Workbook (.xlsx), then import that file.');
+  } else {
+    const rows = parseCsv(await file.text());
+    if (!rows.length) return [];
+    const header = Object.keys(rows[0]);
+    grid = [header, ...rows.map((row) => header.map((column) => row[column]))];
+  }
+
+  const headerIndex = grid.findIndex((row) => row.some((cell) => cellText(cell)));
+  if (headerIndex === -1) return [];
+  const header = grid[headerIndex].map((cell) => cellText(cell));
+  const result: SpreadsheetRow[] = [];
+  grid.slice(headerIndex + 1).forEach((row, offset) => {
+    const cells: Record<string, string> = {};
+    header.forEach((column, index) => {
+      if (column) cells[column] = cellText(row[index]);
+    });
+    if (Object.values(cells).some(Boolean)) result.push({ rowNumber: headerIndex + offset + 2, cells });
+  });
+  return result;
+}
+
 export const MEMBER_GROUPS = ['Children', 'Youth', 'Men', 'Women'] as const;

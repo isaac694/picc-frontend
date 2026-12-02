@@ -379,3 +379,9 @@ export function canAccessAdminPage(user: AdminUser | null, page: AdminPageKey): 
   const list = Array.isArray(user.adminPageAccess) ? user.adminPageAccess : [];
   return list.includes(page);
 }
+
+/** System logs show every user's IP addresses and locations, so only super admins can open them. */
+export function canViewSystemLogs(user: AdminUser | null | undefined) {
+  if (!user) return false;
+  return user.role === 'SUPER_ADMIN' || Boolean(user.isSystem) || Boolean(user.assignedRole?.isSystem);
+}

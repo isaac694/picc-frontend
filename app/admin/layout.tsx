@@ -16,6 +16,7 @@ import {
   canAccessMinistry,
   canAccessMinistryEvents,
   canAccessRight,
+  canViewSystemLogs,
   ministryEventKeyFromAdminPath,
   ministryKeyFromAdminPath,
 } from '@/lib/admin-pages';
@@ -29,6 +30,7 @@ const PAGE_META: Record<string, { title: string; subtitle: string }> = {
   '/admin': { title: 'Admin Dashboard', subtitle: 'Live counts for users, content, and payments.' },
   '/admin/users': { title: 'User Management', subtitle: 'Manage admin users and page access.' },
   '/admin/roles': { title: 'Roles', subtitle: 'Create and manage admin role definitions.' },
+  '/admin/system-logs': { title: 'System Logs', subtitle: 'Every admin action with time, location, device and IP address.' },
   '/admin/devotions': { title: 'Devotions', subtitle: 'Write and publish daily devotions.' },
   '/admin/confessions': { title: 'Confessions', subtitle: 'Upload daily confession declarations.' },
   '/admin/see-you-in-church': { title: 'See You in Church', subtitle: 'Manage service invitation content.' },
@@ -201,6 +203,7 @@ function AdminLayoutContent({ children }: { children: React.ReactNode }) {
   const isAuthorized = (() => {
     if (isUsersPage) return canAccessRight(user, ADMIN_ACCESS_RIGHT.USER_LIST);
     if (isRolesPage) return canAccessRight(user, ADMIN_ACCESS_RIGHT.ROLE_LIST);
+    if ((pathname || '').startsWith('/admin/system-logs')) return canViewSystemLogs(user);
     if (requiredMinistryKey) return canAccessMinistry(user, requiredMinistryKey);
     const ministryEventKey = ministryEventKeyFromAdminPath(pathname);
     if (ministryEventKey) return canAccessMinistryEvents(user, ministryEventKey);

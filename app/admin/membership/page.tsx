@@ -16,7 +16,8 @@ import {
   MEMBER_STATUS_LABELS,
   formatMemberValue,
   memberName,
-  parseCsv,
+  normalizeHeading,
+  readSpreadsheetRows,
   type Member,
   type MembershipField,
 } from '@/lib/membership';
@@ -191,27 +192,41 @@ export default function MembershipRegisterPage() {
     }
   };
 
-  const importCsv = async (file: File) => {
+  const importSpreadsheet = async (file: File) => {
     setImporting(true);
     try {
-      const rows = parseCsv(await file.text());
+      const rows = await readSpreadsheetRows(file);
       if (!rows.length) {
-        adminErrorToast('The file has no rows. Save the spreadsheet as CSV with a heading row.');
+        adminErrorToast('The file has no rows. Put the column headings in the first row and one member per row.');
         return;
       }
       // Columns may be named by the field label (as in our download) or by its key.
       const lookup = new Map<string, MembershipField>();
       for (const field of activeFields) {
-        lookup.set(field.label.toLowerCase(), field);
-        lookup.set(field.key.toLowerCase(), field);
+        lookup.set(normalizeHeading(field.label), field);
+        lookup.set(normalizeHeading(field.key), field);
       }
-      const mapped = rows.map((row) => {
+      const idHeadings = new Set(['member id', 'id', 'member_id']);
+      const headings = Object.keys(rows[0].cells);
+      if (!headings.some((heading) => lookup.has(normalizeHeading(heading)))) {
+        adminErrorToast(
+          `None of the column headings match your membership fields. Found: ${headings.slice(0, 6).join(', ')}. ` +
+            `Use the headings from "Download" (for example ${activeFields.slice(0, 3).map((field) => field.label).join(', ')}).`,
+        );
+        return;
+      }
+      const mapped = rows.map(({ rowNumber, cells }) => {
         const data: Record<string, string> = {};
-        for (const [column, value] of Object.entries(row)) {
-          const field = lookup.get(column.toLowerCase());
+        let id = '';
+        let status = '';
+        for (const [column, value] of Object.entries(cells)) {
+          const heading = normalizeHeading(column);
+          if (idHeadings.has(heading)) id = value;
+          else if (heading === 'status') status = value;
+          const field = lookup.get(heading);
           if (field && value) data[field.key] = value;
         }
-        return data;
+        return { rowNumber, id, status, data };
       });
       const response = await apiFetch('/api/admin/membership/members/import', {
         method: 'POST',
@@ -224,11 +239,19 @@ export default function MembershipRegisterPage() {
         return;
       }
       const failed = Array.isArray(data.failed) ? data.failed : [];
-      adminSuccessToast(`Imported ${data.created} member${data.created === 1 ? '' : 's'}.`);
+      const unchanged = Number(data.unchanged || 0);
+      const parts = [
+        `${Number(data.updated || 0)} updated`,
+        `${Number(data.created || 0)} added`,
+        ...(unchanged ? [`${unchanged} already up to date`] : []),
+      ];
+      adminSuccessToast(`Import finished: ${parts.join(', ')}.`);
       if (failed.length) {
         adminErrorToast(`${failed.length} row(s) skipped. First problem: row ${failed[0].row}: ${failed[0].error}`);
       }
       void loadMembers();
+    } catch (error) {
+      adminErrorToast(error instanceof Error && error.message ? error.message : 'Could not read that file.');
     } finally {
       setImporting(false);
     }
@@ -258,15 +281,15 @@ export default function MembershipRegisterPage() {
             <Link href="/admin/membership/fields"><SlidersHorizontal className="h-4 w-4" /> Fields</Link>
           </Button>
           <label className={cn('inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium hover:bg-accent', importing && 'pointer-events-none opacity-60')}>
-            {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Import CSV
+            {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Import Excel / CSV
             <input
               type="file"
-              accept=".csv,text/csv"
+              accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               className="hidden"
               onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
-                if (file) void importCsv(file);
+                if (file) void importSpreadsheet(file);
               }}
             />
           </label>

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Bold, CheckCheck, Eye, Heading2, Italic, List, Pencil, Plus, RefreshCw, Search, Trash2, Underline } from 'lucide-react';
+import { Bold, CheckCheck, Download, Eye, Heading2, Italic, List, Pencil, Plus, RefreshCw, Search, Trash2, Underline } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAdminAuth } from '@/hooks/use-admin-auth';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,7 @@ import VacancyArrayEditor from '@/components/admin/VacancyArrayEditor';
 import VacancyDocumentsEditor from '@/components/admin/VacancyDocumentsEditor';
 import FieldError, { examplePlaceholder } from '@/components/form/FieldError';
 import ShortlistInterviewFields from '@/components/admin/ShortlistInterviewFields';
+import ApplicantExportDialog from '@/components/admin/ApplicantExportDialog';
 import {
   buildBulkStatusPayload,
   buildSingleStatusPayload,
@@ -440,6 +441,7 @@ export default function AdminHrPage() {
   const [bulkInterviewDate, setBulkInterviewDate] = useState('');
   const [bulkInterviewTime, setBulkInterviewTime] = useState('');
   const [bulkSaving, setBulkSaving] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const reviewingApplication = useMemo(
     () => applications.find((application) => application.id === reviewingId) || null,
     [applications, reviewingId]
@@ -961,6 +963,12 @@ export default function AdminHrPage() {
                 </Button>
               )
             ) : null}
+            {selectedVacancy ? (
+              <Button size="sm" variant="outline" onClick={() => setExportOpen(true)}>
+                <Download className="h-4 w-4" />
+                Export
+              </Button>
+            ) : null}
             {selectedCount ? (
               <Button size="sm" onClick={openBulkApprove}>
                 <CheckCheck className="h-4 w-4" />
@@ -1181,6 +1189,16 @@ export default function AdminHrPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {token ? (
+        <ApplicantExportDialog
+          open={exportOpen}
+          onOpenChange={setExportOpen}
+          token={token}
+          vacancy={selectedVacancy ? { id: selectedVacancy.id, title: selectedVacancy.title } : null}
+          initialStatus={applicationTab}
+        />
+      ) : null}
 
       <Dialog open={bulkDialogOpen} onOpenChange={setBulkDialogOpen}>
         <DialogContent>

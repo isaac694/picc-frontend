@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, FileSpreadsheet, FileText, HandHeart, Images, LayoutDashboard, ListChecks, RefreshCw, Search, Sparkles, Trash2, UserPlus } from 'lucide-react';
+import { ChevronDown, FileSpreadsheet, FileText, HandHeart, Images, LayoutDashboard, ListChecks, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import AdminLoginCard from '@/components/admin/AdminLoginCard';
+import FormSubmissionDialog from '@/components/admin/FormSubmissionDialog';
 import MediaUploadProgress from '@/components/admin/MediaUploadProgress';
 import PeriodFilter from '@/components/admin/PeriodFilter';
 import { BreakdownCard, PeriodTiles, TrendCard, type Breakdown, type PeriodCounts, type Trend } from '@/components/admin/SubmissionStats';
@@ -60,7 +61,7 @@ const STATUS_STYLES: Record<string, string> = {
   contacted: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
   closed: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200',
 };
-const SOURCE_LABELS: Record<string, string> = { forms: 'Forms page', livestream: 'Livestream', earlier: 'Earlier record' };
+const SOURCE_LABELS: Record<string, string> = { forms: 'Forms page', livestream: 'Livestream', earlier: 'Earlier record', admin: 'Added by admin' };
 
 const FORM_IMAGE_ITEMS = [
   { key: 'membership-form-image', label: 'Membership Form Image', description: 'Shown beside the membership form.', fallback: '/images/our-church.JPG' },
@@ -89,6 +90,8 @@ export default function FormsAdminPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<Submission | null>(null);
 
   const filters = useCallback(
     (extra: Record<string, string> = {}) => ({ ...periodParams(period), kind, status, q: query, ...extra }),
@@ -185,21 +188,42 @@ export default function FormsAdminPage() {
         format,
         title: `PICC forms report: ${kindName}, ${periodLabel(period)}`,
         fileName: `picc-forms-${kind || 'all'}-${periodSlug(period)}`,
-        columns: [
-          { key: 'date', label: 'Date' },
-          { key: 'kind', label: 'Form' },
-          { key: 'name', label: 'Name' },
-          { key: 'contact', label: 'Contact' },
-          { key: 'area', label: 'Area / location' },
-          { key: 'message', label: 'Details' },
-          { key: 'status', label: 'Status' },
-        ],
+        // Excel gets one column per detail so it can be sorted and filtered; the PDF stays compact.
+        columns: format === 'excel'
+          ? [
+              { key: 'date', label: 'Date' },
+              { key: 'kind', label: 'Form' },
+              { key: 'name', label: 'Name' },
+              { key: 'phone', label: 'Phone' },
+              { key: 'email', label: 'Email' },
+              { key: 'category', label: kind === 'prayer' ? 'Area of need' : kind === 'testimony' ? 'Area of testimony' : 'Area' },
+              { key: 'city', label: 'City' },
+              { key: 'country', label: 'Country' },
+              { key: 'message', label: 'Details' },
+              { key: 'status', label: 'Status' },
+              { key: 'source', label: 'Sent from' },
+            ]
+          : [
+              { key: 'date', label: 'Date' },
+              { key: 'kind', label: 'Form' },
+              { key: 'name', label: 'Name' },
+              { key: 'contact', label: 'Contact' },
+              { key: 'area', label: 'Area / location' },
+              { key: 'message', label: 'Details' },
+              { key: 'status', label: 'Status' },
+            ],
         rows: list.map((row) => {
           const details = submissionDetails(row);
           return {
             date: formatReportDateTime(row.createdAt),
             kind: row.kindLabel,
             name: row.fullName,
+            phone: row.phone || '',
+            email: row.email || '',
+            category: row.category || '',
+            city: row.city || '',
+            country: row.country || '',
+            source: SOURCE_LABELS[row.source] || row.source,
             contact: details.contact,
             area: details.area,
             message: row.kind === 'membership' ? [row.gender, row.data?.dateOfBirth].filter(Boolean).join(' · ') : (row.message || '').slice(0, format === 'pdf' ? 300 : 5000),
@@ -243,6 +267,16 @@ export default function FormsAdminPage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="bg-white text-[#1E3A5F] hover:bg-white/90"
+              onClick={() => {
+                setEditingEntry(null);
+                setDialogOpen(true);
+              }}
+            >
+              <Plus className="h-4 w-4" /> Add entry
+            </Button>
             <Button size="sm" variant="secondary" onClick={() => void exportReport('pdf')} disabled={exporting}>
               <FileText className="h-4 w-4" /> PDF report
             </Button>
@@ -403,6 +437,17 @@ export default function FormsAdminPage() {
                             <option value="closed">Closed</option>
                           </select>
                         </label>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          onClick={() => {
+                            setEditingEntry(row);
+                            setDialogOpen(true);
+                          }}
+                        >
+                          <Pencil className="h-4 w-4" /> Edit
+                        </Button>
                         <Button variant="outline" size="sm" className="w-full text-destructive" onClick={() => remove(row)}>
                           <Trash2 className="h-4 w-4" /> Delete
                         </Button>
@@ -418,6 +463,18 @@ export default function FormsAdminPage() {
       ) : null}
 
       {tab === 'images' ? <FormImagesEditor token={token} /> : null}
+
+      <FormSubmissionDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        token={token}
+        defaultKind={kind || 'prayer'}
+        entry={editingEntry}
+        onSaved={() => {
+          if (tab === 'images') setTab('submissions');
+          void refresh();
+        }}
+      />
     </div>
   );
 }

@@ -41,9 +41,10 @@ import {
   Video,
   Wallet,
   Receipt,
+  Fingerprint,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { ADMIN_ACCESS_RIGHT, ADMIN_PAGE, MINISTRY_ADMIN_OPTIONS, canAccessAdminPage, canAccessEventCheckIn, canAccessEventPaymentPath, canAccessEventsAdmin, canAccessMinistry, canAccessMinistryEvents, canAccessRight } from '@/lib/admin-pages';
+import { ADMIN_ACCESS_RIGHT, ADMIN_PAGE, MINISTRY_ADMIN_OPTIONS, canAccessAdminPage, canViewSystemLogs, canAccessEventCheckIn, canAccessEventPaymentPath, canAccessEventsAdmin, canAccessMinistry, canAccessMinistryEvents, canAccessRight } from '@/lib/admin-pages';
 import { useAdminAuth } from '@/hooks/use-admin-auth';
 import { useAdminTheme } from '@/hooks/use-admin-theme';
 import type { AdminPageKey } from '@/lib/admin-pages';
@@ -292,6 +293,10 @@ export default function AdminSidebar() {
 
     if (canAccessAdminPage(user, ADMIN_PAGE.FORM_MANAGEMENT)) {
       settings.push({ label: 'Form Management', href: '/admin/form-management', icon: ClipboardList });
+    }
+
+    if (canViewSystemLogs(user)) {
+      settings.push({ label: 'System Logs', href: '/admin/system-logs', icon: Fingerprint });
     }
 
     const ministryEvents = [
