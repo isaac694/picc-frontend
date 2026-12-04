@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, Pencil, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
+import { ArrowLeft, Ban, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, Pencil, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAdminAuth } from '@/hooks/use-admin-auth';
 import AdminLoginCard from '@/components/admin/AdminLoginCard';
@@ -107,6 +107,15 @@ type RegistrationRow = {
   answerRows?: unknown;
 };
 
+type BuyerPass = {
+  code: string;
+  redeemed: boolean;
+  checkedInAt?: string | null;
+  revoked?: boolean;
+  revokedAt?: string | null;
+  revokedReason?: string | null;
+};
+
 type BuyerRow = {
   id: string;
   name?: string;
@@ -122,7 +131,7 @@ type BuyerRow = {
   ticketCode?: string | null;
   ticketCodes?: string[];
   checkedInAt?: string | null;
-  passes?: { code: string; redeemed: boolean; checkedInAt?: string | null }[];
+  passes?: BuyerPass[];
   paidAt?: string | null;
   createdAt?: string;
 };
@@ -228,7 +237,7 @@ function registrationAnswer(person: RegistrationRow, column: AnswerColumn) {
   return match ? formatAnswer(match.value, column.field) : '';
 }
 
-function buyerPasses(buyer: BuyerRow) {
+function buyerPasses(buyer: BuyerRow): BuyerPass[] {
   if (buyer.passes?.length) return buyer.passes;
   if (buyer.status !== 'completed') return [];
   if (buyer.ticketCode) return [{ code: buyer.ticketCode, redeemed: Boolean(buyer.checkedInAt) }];
@@ -372,6 +381,11 @@ export default function ManageEventPage() {
   const [exporting, setExporting] = useState<'tickets' | 'registrations' | null>(null);
   const [ticketFilter, setTicketFilter] = useState('');
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<null | { buyer: BuyerRow; codes: string[] }>(null);
+  const [revokeReason, setRevokeReason] = useState('');
+  const [revokeStatus, setRevokeStatus] = useState('');
+  const [revoking, setRevoking] = useState(false);
+  const [restoringCode, setRestoringCode] = useState<string | null>(null);
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueForm, setIssueForm] = useState({ name: '', email: '', ticketKey: '' });
   const [issueStatus, setIssueStatus] = useState('');
@@ -491,7 +505,7 @@ export default function ManageEventPage() {
           amount: formatMoney(buyer.amount, buyer.currency),
           ticketCode: passes.map((pass) => pass.code).join(', '),
           status: buyer.status || 'pending',
-          redeemed: passes.length ? passes.map((pass) => (pass.redeemed ? 'Redeemed' : 'Not redeemed')).join(', ') : '',
+          redeemed: passes.length ? passes.map((pass) => (pass.revoked ? 'Revoked' : pass.redeemed ? 'Redeemed' : 'Not redeemed')).join(', ') : '',
         };
       });
       const sold = payments.filter((buyer) => buyer.status === 'completed');
@@ -895,6 +909,63 @@ export default function ManageEventPage() {
     }
   };
 
+  const openRevoke = (buyer: BuyerRow, codes: string[]) => {
+    setRevokeReason('');
+    setRevokeStatus('');
+    setRevokeTarget({ buyer, codes });
+  };
+
+  const submitRevoke = async () => {
+    if (!token || !revokeTarget) return;
+    setRevoking(true);
+    setRevokeStatus('');
+    try {
+      const response = await apiFetch(`/api/admin/event-payments/${revokeTarget.buyer.id}/revoke-tickets`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codes: revokeTarget.codes, reason: revokeReason.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setRevokeStatus(data.error || 'Unable to revoke this ticket.');
+        return;
+      }
+      setRevokeTarget(null);
+      setStatus(data.message || 'Ticket revoked.');
+      await Promise.all([loadEvent(), loadBuyers()]);
+    } catch {
+      setRevokeStatus('Unable to revoke this ticket.');
+    } finally {
+      setRevoking(false);
+    }
+  };
+
+  const restoreTicket = (buyer: BuyerRow, code: string) => {
+    if (!token) return;
+    confirmDeleteToast({
+      title: `Restore ticket ${code}?`,
+      description: 'It becomes valid again and can be redeemed at the door.',
+      confirmLabel: 'Restore',
+      onConfirm: async () => {
+        setRestoringCode(code);
+        try {
+          const response = await apiFetch(`/api/admin/event-payments/${buyer.id}/restore-tickets`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ codes: [code] }),
+          });
+          const data = await response.json().catch(() => ({}));
+          setStatus(response.ok ? data.message || `Ticket ${code} restored.` : data.error || 'Unable to restore this ticket.');
+          if (response.ok) await Promise.all([loadEvent(), loadBuyers()]);
+        } catch {
+          setStatus('Unable to restore this ticket.');
+        } finally {
+          setRestoringCode(null);
+        }
+      },
+    });
+  };
+
   if (!token) {
     return (
       <AdminLoginCard
@@ -1195,27 +1266,69 @@ export default function ManageEventPage() {
                         ) : null}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs text-foreground/80">
-                        {passes.length ? passes.map((pass) => <p key={pass.code}>{pass.code}</p>) : '—'}
+                        {passes.length ? passes.map((pass) => (
+                          <div key={pass.code} className="flex min-h-7 items-center gap-2">
+                            <span className={pass.revoked ? 'text-red-600 line-through' : undefined}>{pass.code}</span>
+                            {buyer.status === 'completed' ? (
+                              pass.revoked ? (
+                                <button
+                                  type="button"
+                                  className="font-sans text-[11px] font-semibold text-primary hover:underline disabled:opacity-50"
+                                  disabled={restoringCode === pass.code}
+                                  onClick={() => restoreTicket(buyer, pass.code)}
+                                >
+                                  {restoringCode === pass.code ? 'Restoring...' : 'Restore'}
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="font-sans text-[11px] font-semibold text-red-600 hover:underline"
+                                  onClick={() => openRevoke(buyer, [pass.code])}
+                                >
+                                  Revoke
+                                </button>
+                              )
+                            ) : null}
+                          </div>
+                        )) : '—'}
                       </td>
                       <td className="px-3 py-3 capitalize text-foreground/70">{buyer.status || 'pending'}</td>
                       <td className="px-3 py-3">
                         {passes.length ? passes.map((pass) => (
-                          <p key={pass.code} className={pass.redeemed ? 'text-emerald-700' : 'text-foreground/60'}>
-                            {pass.redeemed ? 'Redeemed' : 'Not redeemed'}
+                          <p
+                            key={pass.code}
+                            className={`flex min-h-7 items-center ${pass.revoked ? 'text-red-600' : pass.redeemed ? 'text-emerald-700' : 'text-foreground/60'}`}
+                            title={pass.revoked && pass.revokedReason ? `Reason: ${pass.revokedReason}` : undefined}
+                          >
+                            {pass.revoked ? 'Revoked' : pass.redeemed ? 'Redeemed' : 'Not redeemed'}
                           </p>
                         )) : '—'}
                       </td>
                       <td className="px-3 py-3">
+                        <div className="flex flex-col items-start">
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          disabled={buyer.status !== 'completed' || !buyer.email || resendingId === buyer.id}
+                          disabled={buyer.status !== 'completed' || !buyer.email || resendingId === buyer.id || (passes.length > 0 && passes.every((pass) => pass.revoked))}
                           onClick={() => void resendTicket(buyer)}
                         >
                           <Mail className="h-4 w-4" />
                           {resendingId === buyer.id ? 'Sending...' : 'Resend ticket'}
                         </Button>
+                        {buyer.status === 'completed' && passes.filter((pass) => !pass.revoked).length > 1 ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="mt-2 border-red-500/40 text-red-600 hover:bg-red-500/10 hover:text-red-700"
+                            onClick={() => openRevoke(buyer, passes.filter((pass) => !pass.revoked).map((pass) => pass.code))}
+                          >
+                            <Ban className="h-4 w-4" />
+                            Revoke all
+                          </Button>
+                        ) : null}
+                        </div>
                       </td>
                     </tr>
                     );
@@ -1347,6 +1460,49 @@ export default function ManageEventPage() {
             </Button>
             <Button type="button" onClick={() => void sendManualTicket()} disabled={issuing}>
               {issuing ? 'Sending...' : 'Send ticket'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(revokeTarget)} onOpenChange={(open) => { if (!open && !revoking) setRevokeTarget(null); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {revokeTarget && revokeTarget.codes.length > 1 ? `Revoke ${revokeTarget.codes.length} tickets?` : 'Revoke this ticket?'}
+            </DialogTitle>
+            <DialogDescription>
+              A revoked ticket is refused at the door and is no longer counted as sold. The payment is not refunded
+              automatically. You can restore the ticket later if this was a mistake.
+            </DialogDescription>
+          </DialogHeader>
+          {revokeTarget ? (
+            <div className="space-y-3">
+              <div className="rounded-xl border border-border/70 bg-muted/30 p-3 text-sm">
+                <p className="font-medium text-foreground">{revokeTarget.buyer.name || 'Buyer'}</p>
+                <p className="text-xs text-foreground/60">{revokeTarget.buyer.email || 'No email'}</p>
+                <p className="mt-2 font-mono text-xs text-foreground/80">{revokeTarget.codes.join(', ')}</p>
+              </div>
+              <label className="block text-sm text-foreground">
+                Reason (optional)
+                <input
+                  type="text"
+                  maxLength={255}
+                  value={revokeReason}
+                  onChange={(change) => setRevokeReason(change.target.value)}
+                  placeholder="e.g. Refunded, duplicate purchase, payment reversed"
+                  className={`${inputClass} mt-1`}
+                />
+              </label>
+              {revokeStatus ? <p className="text-sm text-red-600">{revokeStatus}</p> : null}
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setRevokeTarget(null)} disabled={revoking}>
+              Cancel
+            </Button>
+            <Button type="button" variant="destructive" onClick={() => void submitRevoke()} disabled={revoking}>
+              {revoking ? 'Revoking...' : 'Revoke'}
             </Button>
           </DialogFooter>
         </DialogContent>

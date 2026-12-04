@@ -9,6 +9,7 @@ export type EventTicketLookup = {
   status: string;
   valid: boolean;
   checkedInAt: string | null;
+  revokedAt?: string | null;
   event: {
     id: string;
     title: string;
@@ -38,12 +39,15 @@ export function TicketVerification({
   onCheckIn?: () => void;
 }) {
   const checkedIn = Boolean(ticket.checkedInAt);
+  const revoked = Boolean(ticket.revokedAt) || ticket.status === 'revoked';
   const tone = ticket.valid
     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800'
-    : checkedIn
+    : revoked
+      ? 'border-red-500/40 bg-red-500/10 text-red-700'
+      : checkedIn
       ? 'border-amber-500/40 bg-amber-500/10 text-amber-800'
       : 'border-red-500/40 bg-red-500/10 text-red-700';
-  const label = ticket.valid ? 'Redeem please' : checkedIn ? 'Redeemed' : 'Not paid';
+  const label = ticket.valid ? 'Redeem please' : revoked ? 'Revoked - do not admit' : checkedIn ? 'Redeemed' : 'Not paid';
 
   return (
     <div className="rounded-2xl border border-border bg-card p-6 text-foreground shadow-sm">

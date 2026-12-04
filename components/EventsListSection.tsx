@@ -21,6 +21,7 @@ import { publicEventPath } from '@/lib/public-event';
 import EventCouponField, { type EventCouponQuote } from '@/components/events/EventCouponField';
 import EventShareButton from '@/components/events/EventShareButton';
 import EventFormFields from '@/components/events/EventFormFields';
+import TicketQuantityInput from '@/components/events/TicketQuantityInput';
 import {
   contactFromEventAnswers,
   emptyAnswers,
@@ -1395,14 +1396,11 @@ export default function EventsListSection({
             ) : null}
             <label className="grid gap-1">
               <span className="text-foreground/80">Number of tickets</span>
-              <input
-                className="w-28 rounded-md border border-border px-3 py-2 text-sm"
-                type="number"
-                min={1}
-                max={10}
+              <TicketQuantityInput
+                className="w-28 rounded-md border border-border px-3 py-2 text-base sm:text-sm"
                 value={ticketQuantity}
-                onChange={(event) => {
-                  setTicketQuantity(Math.min(10, Math.max(1, Number.parseInt(event.target.value, 10) || 1)));
+                onChange={(next) => {
+                  setTicketQuantity(next);
                   setAppliedCoupon(null);
                 }}
               />

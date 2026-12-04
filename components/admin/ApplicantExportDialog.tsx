@@ -56,6 +56,27 @@ function answerText(value: unknown): string {
 const malawiDay = (value?: string | null) =>
   value ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Blantyre', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value)) : '';
 
+type ColumnGroup = 'applicant' | 'review' | 'answers';
+type ColumnOption = { key: string; label: string; group: ColumnGroup };
+
+const BASE_COLUMNS: ColumnOption[] = [
+  { key: 'name', label: 'Applicant name', group: 'applicant' },
+  { key: 'email', label: 'Email', group: 'applicant' },
+  { key: 'phone', label: 'Phone', group: 'applicant' },
+  { key: 'status', label: 'Status', group: 'applicant' },
+  { key: 'submitted', label: 'Submitted', group: 'applicant' },
+  { key: 'documents', label: 'Documents uploaded', group: 'applicant' },
+  { key: 'interview', label: 'Interview date and time', group: 'review' },
+  { key: 'reviewNotes', label: 'Review notes', group: 'review' },
+  { key: 'coverLetter', label: 'Cover letter', group: 'review' },
+];
+
+const GROUP_LABELS: Record<ColumnGroup, string> = {
+  applicant: 'Applicant details',
+  review: 'Review',
+  answers: 'Application form answers',
+};
+
 const slug = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'vacancy';
 
 export default function ApplicantExportDialog({
@@ -77,8 +98,8 @@ export default function ApplicantExportDialog({
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
-  const [includeAnswers, setIncludeAnswers] = useState(true);
-  const [includeReview, setIncludeReview] = useState(true);
+  // Columns left out of the file; everything except the long cover letter is included until unticked.
+  const [hidden, setHidden] = useState<string[]>(['coverLetter']);
   const [format, setFormat] = useState<'excel' | 'pdf'>('excel');
   const [saving, setSaving] = useState(false);
 
@@ -132,6 +153,33 @@ export default function ApplicantExportDialog({
     });
   }, [applications, statuses, from, to, search]);
 
+  const columnOptions = useMemo<ColumnOption[]>(() => {
+    // Answer columns follow the vacancy's application form, labelled as applicants saw them.
+    const labels = new Map<string, string>();
+    const portal = normalizePortalConfig(applications.find((application) => application.vacancy?.portalConfig)?.vacancy?.portalConfig);
+    const order: string[] = [];
+    for (const section of portal?.sections || []) {
+      for (const field of section.fields || []) {
+        if (!field.key) continue;
+        labels.set(field.key, field.label || humanizeKey(field.key));
+        order.push(field.key);
+      }
+    }
+    const answered = new Set(
+      applications.flatMap((application) => Object.keys(application.answers || {}).filter((key) => answerText(application.answers?.[key]))),
+    );
+    const keys = [...order.filter((key) => answered.has(key)), ...[...answered].filter((key) => !order.includes(key))];
+    return [...BASE_COLUMNS, ...keys.map((key) => ({ key: `answer:${key}`, label: labels.get(key) || humanizeKey(key), group: 'answers' as const }))];
+  }, [applications]);
+
+  const chosenColumns = columnOptions.filter((option) => !hidden.includes(option.key));
+  const toggleColumn = (key: string) =>
+    setHidden((current) => (current.includes(key) ? current.filter((value) => value !== key) : [...current, key]));
+  const setGroup = (group: ColumnGroup, include: boolean) => {
+    const keys = columnOptions.filter((option) => option.group === group).map((option) => option.key);
+    setHidden((current) => (include ? current.filter((key) => !keys.includes(key)) : [...new Set([...current, ...keys])]));
+  };
+
   const countFor = (status: string) => applications.filter((application) => application.status === status).length;
 
   const toggleStatus = (status: string) =>
@@ -145,33 +193,11 @@ export default function ApplicantExportDialog({
     }
     setSaving(true);
     try {
-      // Answer columns follow the vacancy's application form, labelled as applicants saw them.
-      const labels = new Map<string, string>();
-      const portal = normalizePortalConfig(matching.find((application) => application.vacancy?.portalConfig)?.vacancy?.portalConfig as never);
-      for (const section of portal?.sections || []) {
-        for (const field of section.fields || []) {
-          if (field.key) labels.set(field.key, field.label || humanizeKey(field.key));
-        }
+      if (!chosenColumns.length) {
+        adminErrorToast('Choose at least one field to include.');
+        return;
       }
-      const answerKeys = includeAnswers
-        ? [...new Set(matching.flatMap((application) => Object.keys(application.answers || {})))]
-            .filter((key) => matching.some((application) => answerText(application.answers?.[key])))
-        : [];
-      const columns = [
-        { key: 'name', label: 'Applicant' },
-        { key: 'email', label: 'Email' },
-        { key: 'phone', label: 'Phone' },
-        { key: 'status', label: 'Status' },
-        { key: 'submitted', label: 'Submitted' },
-        ...(includeReview
-          ? [
-              { key: 'interview', label: 'Interview' },
-              { key: 'reviewNotes', label: 'Review notes' },
-            ]
-          : []),
-        { key: 'documents', label: 'Documents' },
-        ...answerKeys.map((key) => ({ key: `answer:${key}`, label: labels.get(key) || humanizeKey(key) })),
-      ];
+      const columns = chosenColumns.map((option) => ({ key: option.key, label: option.label }));
       const rows = matching.map((application) => ({
         name: application.applicant?.name || '',
         email: application.applicant?.email || '',
@@ -180,8 +206,13 @@ export default function ApplicantExportDialog({
         submitted: formatReportDateTime(application.createdAt),
         interview: [application.interviewDate ? malawiDay(application.interviewDate) : '', application.interviewTime || ''].filter(Boolean).join(' '),
         reviewNotes: application.reviewNotes || '',
+        coverLetter: (application.coverLetter || '').slice(0, format === 'pdf' ? 300 : 32000),
         documents: (application.documents || []).map((document) => document.label || document.fileName).filter(Boolean).join('; '),
-        ...Object.fromEntries(answerKeys.map((key) => [`answer:${key}`, answerText(application.answers?.[key]).slice(0, format === 'pdf' ? 200 : 5000)])),
+        ...Object.fromEntries(
+          chosenColumns
+            .filter((option) => option.group === 'answers')
+            .map((option) => [option.key, answerText(application.answers?.[option.key.slice('answer:'.length)]).slice(0, format === 'pdf' ? 200 : 32000)]),
+        ),
       }));
       const statusName = statuses.length ? statuses.map((status) => STATUS_LABEL[status]).join(', ') : 'All statuses';
       const counts = STATUSES.map((status) => [status.label, matching.filter((application) => application.status === status.value).length] as [string, number])
@@ -265,15 +296,40 @@ export default function ApplicantExportDialog({
           </section>
 
           <section className="space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Include</p>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={includeAnswers} onChange={(event) => setIncludeAnswers(event.target.checked)} />
-              Application form answers (one column per question)
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={includeReview} onChange={(event) => setIncludeReview(event.target.checked)} />
-              Interview date and review notes
-            </label>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Fields in the file <span className="font-normal normal-case">({chosenColumns.length} of {columnOptions.length})</span>
+              </p>
+              <div className="flex gap-3 text-xs">
+                <button type="button" className="text-primary hover:underline" onClick={() => setHidden([])}>All</button>
+                <button type="button" className="text-primary hover:underline" onClick={() => setHidden(columnOptions.map((option) => option.key))}>None</button>
+              </div>
+            </div>
+            <div className="max-h-56 space-y-3 overflow-y-auto rounded-lg border border-border/60 p-3">
+              {(['applicant', 'review', 'answers'] as const).map((group) => {
+                const options = columnOptions.filter((option) => option.group === group);
+                if (!options.length) return null;
+                const allOn = options.every((option) => !hidden.includes(option.key));
+                return (
+                  <div key={group} className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold text-foreground/80">{GROUP_LABELS[group]}</p>
+                      <button type="button" className="text-[11px] text-primary hover:underline" onClick={() => setGroup(group, !allOn)}>
+                        {allOn ? 'Untick all' : 'Tick all'}
+                      </button>
+                    </div>
+                    <div className="grid gap-x-3 gap-y-1 sm:grid-cols-2">
+                      {options.map((option) => (
+                        <label key={option.key} className="flex min-w-0 items-center gap-2 text-xs">
+                          <input type="checkbox" checked={!hidden.includes(option.key)} onChange={() => toggleColumn(option.key)} />
+                          <span className="truncate" title={option.label}>{option.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </section>
 
           <section className="space-y-2">

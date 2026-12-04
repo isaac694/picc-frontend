@@ -1,15 +1,9 @@
+import { buildXlsx, XLSX_MIME_TYPE } from '@/lib/xlsx-writer';
+
 export type ExportColumn = {
   key: string;
   label: string;
 };
-
-function xmlEscape(value: string) {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
 
 export function downloadBlob(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
@@ -22,36 +16,23 @@ export function downloadBlob(blob: Blob, fileName: string) {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Downloads a real Excel workbook (.xlsx). Callers may still pass a ".xls" name from before; it is
+ * saved as ".xlsx" so Excel opens it without a format warning.
+ */
 export function downloadRegistrationsExcel(input: {
   fileName: string;
   sheetName?: string;
   columns: ExportColumn[];
   rows: Array<Record<string, string>>;
 }) {
-  const header = input.columns
-    .map((column) => `<Cell><Data ss:Type="String">${xmlEscape(column.label)}</Data></Cell>`)
-    .join('');
-  const body = input.rows
-    .map((row) => {
-      const cells = input.columns
-        .map((column) => `<Cell><Data ss:Type="String">${xmlEscape(row[column.key] || '')}</Data></Cell>`)
-        .join('');
-      return `<Row>${cells}</Row>`;
-    })
-    .join('');
-
-  const workbook = `<?xml version="1.0"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-  <Worksheet ss:Name="${xmlEscape(input.sheetName || 'Registrations')}">
-    <Table>
-      <Row>${header}</Row>
-      ${body}
-    </Table>
-  </Worksheet>
-</Workbook>`;
-
-  downloadBlob(new Blob([workbook], { type: 'application/vnd.ms-excel;charset=utf-8' }), input.fileName);
+  const bytes = buildXlsx({
+    sheetName: input.sheetName || 'Registrations',
+    headers: input.columns.map((column) => column.label),
+    rows: input.rows.map((row) => input.columns.map((column) => String(row[column.key] ?? ''))),
+  });
+  const fileName = /\.xlsx?$/i.test(input.fileName) ? input.fileName.replace(/\.xlsx?$/i, '.xlsx') : `${input.fileName}.xlsx`;
+  downloadBlob(new Blob([bytes as BlobPart], { type: XLSX_MIME_TYPE }), fileName);
 }
 
 export async function downloadRegistrationsPdf(input: {

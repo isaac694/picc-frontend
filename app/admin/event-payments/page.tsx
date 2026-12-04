@@ -32,6 +32,7 @@ type EventPaymentRow = {
   quantity?: number;
   ticketCode?: string | null;
   ticketCodes?: string[];
+  revokedCodes?: string[];
   checkedInAt?: string | null;
   eventTitle?: string | null;
   ministryKey?: string | null;
@@ -173,7 +174,7 @@ export default function EventPaymentsPage() {
                   <td className="px-4 py-2.5">{row.eventTitle || '—'}</td>
                   <td className="px-4 py-2.5">
                     <p>{row.ticketName || 'Event ticket'}{(row.quantity || 1) > 1 ? ` × ${row.quantity}` : ''}</p>
-                    <p className="font-mono text-[10px] text-muted-foreground">{(row.ticketCodes && row.ticketCodes.length ? row.ticketCodes : [row.ticketCode].filter(Boolean)).join(', ')}</p>
+                    <p className="font-mono text-[10px] text-muted-foreground">{ticketCodeLabel(row)}</p>
                   </td>
                   <td className="px-4 py-2.5">{formatMoney(row.amount, row.currency)}</td>
                   <td className="px-4 py-2.5"><Badge variant="outline" className={paymentStatusBadgeClass(row.status)}>{row.status || '—'}</Badge></td>
@@ -206,7 +207,7 @@ export default function EventPaymentsPage() {
               <Detail label="Phone" value={selected.phone} />
               <Detail label="Event" value={selected.eventTitle} />
               <Detail label="Ticket" value={`${selected.ticketName || 'Event ticket'}${(selected.quantity || 1) > 1 ? ` × ${selected.quantity}` : ''}`} />
-              <Detail label="Ticket codes" value={(selected.ticketCodes && selected.ticketCodes.length ? selected.ticketCodes : [selected.ticketCode].filter(Boolean)).join(', ')} />
+              <Detail label="Ticket codes" value={ticketCodeLabel(selected)} />
               <Detail label="Amount" value={formatMoney(selected.amount, selected.currency)} />
               <div>
                 <dt className="text-muted-foreground">Status</dt>
@@ -226,6 +227,12 @@ export default function EventPaymentsPage() {
       </Dialog>
     </div>
   );
+}
+
+function ticketCodeLabel(row: EventPaymentRow) {
+  const codes = row.ticketCodes && row.ticketCodes.length ? row.ticketCodes : [row.ticketCode].filter((code): code is string => Boolean(code));
+  const revoked = new Set(row.revokedCodes || []);
+  return codes.map((code) => (revoked.has(code) ? `${code} (revoked)` : code)).join(', ');
 }
 
 function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: string[] }) {

@@ -19,6 +19,7 @@ import EventFormFields from '@/components/events/EventFormFields';
 import { apiFetch } from '@/lib/api';
 import { PAYCHANGU_CHECKOUT_METHOD, processPaychanguPayment } from '@/lib/paychangu-initialize';
 import { fetchPublicEvent, type PublicEvent } from '@/lib/public-event';
+import TicketQuantityInput from '@/components/events/TicketQuantityInput';
 import {
   contactFromEventAnswers,
   emptyAnswers,
@@ -361,13 +362,10 @@ export default function EventDetailView({ eventId }: { eventId: string }) {
               ) : null}
               <label className="mt-4 grid gap-1 text-sm">
                 <span className="text-white/80">Number of tickets</span>
-                <input
-                  className="w-28 rounded-xl border border-white/20 bg-white px-3 py-2 text-[#10233f]"
-                  type="number"
-                  min={1}
-                  max={10}
+                <TicketQuantityInput
+                  className="w-28 rounded-xl border border-white/20 bg-white px-3 py-2 text-base text-[#10233f]"
                   value={ticketQuantity}
-                  onChange={(item) => setTicketQuantity(Math.min(10, Math.max(1, Number.parseInt(item.target.value, 10) || 1)))}
+                  onChange={setTicketQuantity}
                 />
               </label>
               {event.acceptsCoupons ? (

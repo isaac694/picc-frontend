@@ -164,7 +164,7 @@ export async function downloadReport(input: {
   const blank = Object.fromEntries(input.columns.map((column) => [column.key, '']));
   const rows = summaryRows.length ? [...input.rows, blank, ...summaryRows] : input.rows;
   if (input.format === 'excel') {
-    downloadRegistrationsExcel({ fileName: `${input.fileName}.xls`, sheetName: input.title.slice(0, 30), columns: input.columns, rows });
+    downloadRegistrationsExcel({ fileName: `${input.fileName}.xlsx`, sheetName: input.title, columns: input.columns, rows });
     return;
   }
   await downloadRegistrationsPdf({ title: input.title, fileName: `${input.fileName}.pdf`, columns: input.columns, rows });

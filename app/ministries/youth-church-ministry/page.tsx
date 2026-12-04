@@ -37,6 +37,7 @@ import NotepadTool from '@/components/livestream/NotepadTool';
 import TestimonyTool from '@/components/livestream/TestimonyTool';
 import YouthChurchGiveTool from '@/components/livestream/YouthChurchGiveTool';
 import BibleTool from '@/components/livestream/BibleTool';
+import TicketQuantityInput from '@/components/events/TicketQuantityInput';
 
 // --- TYPES & GLOBALS ---
 type YouTubePlayer = {
@@ -1311,13 +1312,10 @@ export default function YouthChurchMinistryPage() {
                 ) : null}
                 <label className="grid gap-1">
                   <span className="font-medium text-black/75">Number of tickets</span>
-                  <input
-                    className="w-28 rounded-lg border border-black/10 px-3 py-2"
-                    type="number"
-                    min={1}
-                    max={10}
+                  <TicketQuantityInput
+                    className="w-28 rounded-lg border border-black/10 px-3 py-2 text-base"
                     value={ticketQuantity}
-                    onChange={(event) => setTicketQuantity(Math.min(10, Math.max(1, Number.parseInt(event.target.value, 10) || 1)))}
+                    onChange={setTicketQuantity}
                   />
                 </label>
                 {paymentEvent.paymentForm ? (
