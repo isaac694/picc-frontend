@@ -244,6 +244,14 @@ function buyerPasses(buyer: BuyerRow): BuyerPass[] {
   return (buyer.ticketCodes || []).map((code) => ({ code, redeemed: Boolean(buyer.checkedInAt) }));
 }
 
+// Revoked tickets are refused at the door and no longer count as sold, so totals exclude them —
+// mirrors the backend's eventTicketSaleStats().
+function buyerActiveQuantity(buyer: BuyerRow): number {
+  const passes = buyerPasses(buyer);
+  if (passes.length) return passes.filter((pass) => !pass.revoked).length;
+  return Number(buyer.quantity || 1);
+}
+
 function exportFileSlug(title: string) {
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   return slug || 'event';
@@ -509,7 +517,8 @@ export default function ManageEventPage() {
         };
       });
       const sold = payments.filter((buyer) => buyer.status === 'completed');
-      const ticketsSold = sold.reduce((sum, buyer) => sum + Number(buyer.quantity || 1), 0);
+      const ticketsSold = sold.reduce((sum, buyer) => sum + buyerActiveQuantity(buyer), 0);
+      const revokedCount = sold.reduce((sum, buyer) => sum + buyerPasses(buyer).filter((pass) => pass.revoked).length, 0);
       const amountTotals = new Map<string, number>();
       for (const buyer of sold) {
         const code = buyer.currency || currency;
@@ -522,7 +531,7 @@ export default function ManageEventPage() {
       for (const buyer of sold) {
         const name = buyer.ticketName || 'Ticket';
         const current = byType.get(name) || { quantity: 0, rows: [] };
-        current.quantity += Number(buyer.quantity || 1);
+        current.quantity += buyerActiveQuantity(buyer);
         current.rows.push(buyer);
         byType.set(name, current);
       }
@@ -543,10 +552,17 @@ export default function ManageEventPage() {
       }
       rows.push({
         ...emptyExportRow(columns),
-        name: 'TOTAL TICKETS SOLD',
+        name: 'TOTAL TICKETS SOLD (excludes revoked)',
         quantity: String(ticketsSold),
         amount: totalAmount,
       });
+      if (revokedCount > 0) {
+        rows.push({
+          ...emptyExportRow(columns),
+          name: 'REVOKED (not counted in total above)',
+          quantity: String(revokedCount),
+        });
+      }
       if (format === 'pdf') {
         const summaryTickets = (kpis?.tickets || []).filter((ticket) => !ticketFilter || ticket.name === ticketFilter);
         rows.push(emptyExportRow(columns));
