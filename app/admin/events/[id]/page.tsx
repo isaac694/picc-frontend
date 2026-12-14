@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Ban, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, Pencil, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
+import { ArrowLeft, Ban, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, MessageCircle, Pencil, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAdminAuth } from '@/hooks/use-admin-auth';
 import AdminLoginCard from '@/components/admin/AdminLoginCard';
@@ -28,6 +28,7 @@ import {
   type EventTicketDraft,
 } from '@/lib/event-forms';
 import EventShareButton from '@/components/events/EventShareButton';
+import TicketWhatsAppDialog, { type TicketWhatsAppTarget } from '@/components/admin/TicketWhatsAppDialog';
 
 type ManagedEvent = {
   id: string;
@@ -389,6 +390,7 @@ export default function ManageEventPage() {
   const [exporting, setExporting] = useState<'tickets' | 'registrations' | null>(null);
   const [ticketFilter, setTicketFilter] = useState('');
   const [resendingId, setResendingId] = useState<string | null>(null);
+  const [whatsAppTarget, setWhatsAppTarget] = useState<TicketWhatsAppTarget | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<null | { buyer: BuyerRow; codes: string[] }>(null);
   const [revokeReason, setRevokeReason] = useState('');
   const [revokeStatus, setRevokeStatus] = useState('');
@@ -1332,6 +1334,24 @@ export default function ManageEventPage() {
                           <Mail className="h-4 w-4" />
                           {resendingId === buyer.id ? 'Sending...' : 'Resend ticket'}
                         </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="mt-2 border-emerald-500/40 text-emerald-700 hover:bg-emerald-500/10 hover:text-emerald-800"
+                          disabled={buyer.status !== 'completed' || !passes.some((pass) => !pass.revoked)}
+                          title={buyer.phone ? `Send ticket link to ${buyer.phone} on WhatsApp` : 'Send ticket link on WhatsApp'}
+                          onClick={() => setWhatsAppTarget({
+                            key: buyer.id,
+                            name: buyer.name,
+                            phone: buyer.phone,
+                            ticketName: buyer.ticketName,
+                            codes: passes.filter((pass) => !pass.revoked).map((pass) => pass.code),
+                          })}
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                          WhatsApp ticket
+                        </Button>
                         {buyer.status === 'completed' && passes.filter((pass) => !pass.revoked).length > 1 ? (
                           <Button
                             type="button"
@@ -1480,6 +1500,16 @@ export default function ManageEventPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <TicketWhatsAppDialog
+        target={whatsAppTarget}
+        event={{
+          title: event?.title,
+          when: [when, event?.time].filter(Boolean).join(' at '),
+          location: event?.location,
+        }}
+        onClose={() => setWhatsAppTarget(null)}
+      />
 
       <Dialog open={Boolean(revokeTarget)} onOpenChange={(open) => { if (!open && !revoking) setRevokeTarget(null); }}>
         <DialogContent className="sm:max-w-lg">
