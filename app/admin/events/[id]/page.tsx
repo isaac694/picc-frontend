@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Ban, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, MessageCircle, Pencil, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
+import { ArrowLeft, Ban, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, MessageCircle, Pencil, Search, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAdminAuth } from '@/hooks/use-admin-auth';
 import AdminLoginCard from '@/components/admin/AdminLoginCard';
@@ -389,6 +389,8 @@ export default function ManageEventPage() {
   const [registrationQuery, setRegistrationQuery] = useState('');
   const [exporting, setExporting] = useState<'tickets' | 'registrations' | null>(null);
   const [ticketFilter, setTicketFilter] = useState('');
+  const [buyerSearch, setBuyerSearch] = useState('');
+  const [buyerStatusFilter, setBuyerStatusFilter] = useState<'all' | 'completed' | 'pending'>('all');
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [whatsAppTarget, setWhatsAppTarget] = useState<TicketWhatsAppTarget | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<null | { buyer: BuyerRow; codes: string[] }>(null);
@@ -695,10 +697,33 @@ export default function ManageEventPage() {
 
   const registrationForm = parseEventForm(event?.registrationForm);
 
-  const visibleBuyers = useMemo(() => {
+  // Buyers of the chosen ticket type, before the status and search filters.
+  const typeBuyers = useMemo(() => {
     if (!ticketFilter) return buyers;
     return buyers.filter((buyer) => (buyer.ticketName || '') === ticketFilter);
   }, [buyers, ticketFilter]);
+
+  const buyerStatusCounts = useMemo(() => {
+    const completed = typeBuyers.filter((buyer) => buyer.status === 'completed').length;
+    const pending = typeBuyers.filter((buyer) => (buyer.status || 'pending') === 'pending').length;
+    return { all: typeBuyers.length, completed, pending };
+  }, [typeBuyers]);
+
+  const visibleBuyers = useMemo(() => {
+    const needle = buyerSearch.trim().toLowerCase();
+    const digits = needle.replace(/\D/g, '');
+    return typeBuyers.filter((buyer) => {
+      if (buyerStatusFilter === 'completed' && buyer.status !== 'completed') return false;
+      if (buyerStatusFilter === 'pending' && (buyer.status || 'pending') !== 'pending') return false;
+      if (!needle) return true;
+      const codes = [buyer.ticketCode, ...(buyer.ticketCodes || []), ...(buyer.passes || []).map((pass) => pass.code)];
+      const text = [buyer.name, buyer.email, buyer.phone, buyer.couponCode, ...codes].filter(Boolean).join(' ').toLowerCase();
+      if (text.includes(needle)) return true;
+      // "0991 234 567" should still find a phone saved as "+265991234567".
+      const phoneDigits = String(buyer.phone || '').replace(/\D/g, '');
+      return digits.length >= 4 && phoneDigits.includes(digits.replace(/^0/, ''));
+    });
+  }, [typeBuyers, buyerSearch, buyerStatusFilter]);
 
   const persistTickets = async (rows: EventTicketDraft[], nextCurrency = currency) => {
     if (!token) return false;
@@ -1204,19 +1229,62 @@ export default function ManageEventPage() {
       ) : tab === 'buyers' ? (
         <div className="space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <label className="block w-full max-w-xs text-sm text-foreground">
-              Ticket type
-              <select
-                value={ticketFilter}
-                onChange={(change) => setTicketFilter(change.target.value)}
-                className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-              >
-                <option value="">All ticket types</option>
-                {ticketTypeOptions.map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
-            </label>
+            <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-end">
+              <label className="block w-full text-sm text-foreground sm:max-w-xs">
+                Search
+                <span className="relative mt-1 block">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-foreground/40" />
+                  <input
+                    type="search"
+                    value={buyerSearch}
+                    onChange={(change) => setBuyerSearch(change.target.value)}
+                    placeholder="Name, email, phone or ticket code"
+                    className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-sm"
+                  />
+                </span>
+              </label>
+              <label className="block w-full text-sm text-foreground sm:max-w-[12rem]">
+                Ticket type
+                <select
+                  value={ticketFilter}
+                  onChange={(change) => setTicketFilter(change.target.value)}
+                  className="mt-1 w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                >
+                  <option value="">All ticket types</option>
+                  {ticketTypeOptions.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="text-sm text-foreground">
+                Status
+                <div className="mt-1 flex rounded-xl border border-border bg-background p-1" role="group" aria-label="Filter by payment status">
+                  {([
+                    ['all', 'All', buyerStatusCounts.all],
+                    ['completed', 'Completed', buyerStatusCounts.completed],
+                    ['pending', 'Pending', buyerStatusCounts.pending],
+                  ] as const).map(([value, label, count]) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={buyerStatusFilter === value}
+                      onClick={() => setBuyerStatusFilter(value)}
+                      className={`whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+                        buyerStatusFilter === value
+                          ? value === 'completed'
+                            ? 'bg-emerald-600 text-white'
+                            : value === 'pending'
+                              ? 'bg-amber-500 text-white'
+                              : 'bg-primary text-primary-foreground'
+                          : 'text-foreground/70 hover:bg-muted'
+                      }`}
+                    >
+                      {label} ({count})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
@@ -1246,7 +1314,9 @@ export default function ManageEventPage() {
             </div>
           </div>
           {visibleBuyers.length === 0 ? (
-            <p className="text-sm text-foreground/60">No ticket purchases for this filter.</p>
+            <p className="text-sm text-foreground/60">
+              {buyerSearch.trim() ? `No ticket purchases match "${buyerSearch.trim()}".` : 'No ticket purchases for this filter.'}
+            </p>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-border/70">
               <table className="min-w-full text-left text-sm">
