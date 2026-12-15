@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Ban, Banknote, Clock3, FileSpreadsheet, FileText, Layers, Mail, MessageCircle, Pencil, Search, Plus, Ticket, Trash2, UserCheck, Users } from 'lucide-react';
+import { ArrowLeft, Ban, Banknote, Clock3, Download, FileSpreadsheet, FileText, Layers, Mail, MessageCircle, Pencil, Search, Plus, Ticket, Trash2, UserCheck, Users, X } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useAdminAuth } from '@/hooks/use-admin-auth';
 import AdminLoginCard from '@/components/admin/AdminLoginCard';
@@ -253,6 +253,98 @@ function buyerActiveQuantity(buyer: BuyerRow): number {
   return Number(buyer.quantity || 1);
 }
 
+type PaymentFilter = 'all' | 'completed' | 'pending';
+type TicketStateFilter = 'all' | 'active' | 'revoked';
+
+type BuyerFilters = {
+  payment: PaymentFilter;
+  ticketState: TicketStateFilter;
+  ticketName: string;
+  search: string;
+};
+
+const PAYMENT_OPTIONS: Array<{ value: PaymentFilter; label: string; activeClass: string }> = [
+  { value: 'all', label: 'All', activeClass: 'bg-primary text-primary-foreground' },
+  { value: 'completed', label: 'Completed', activeClass: 'bg-emerald-600 text-white' },
+  { value: 'pending', label: 'Pending', activeClass: 'bg-amber-500 text-white' },
+];
+
+const TICKET_STATE_OPTIONS: Array<{ value: TicketStateFilter; label: string; activeClass: string }> = [
+  { value: 'all', label: 'All', activeClass: 'bg-primary text-primary-foreground' },
+  { value: 'active', label: 'Not revoked', activeClass: 'bg-emerald-600 text-white' },
+  { value: 'revoked', label: 'Revoked', activeClass: 'bg-red-600 text-white' },
+];
+
+// One purchase can hold both valid and revoked tickets, so this picks the tickets to show from it.
+function passesInState(buyer: BuyerRow, state: TicketStateFilter): BuyerPass[] {
+  const passes = buyerPasses(buyer);
+  if (state === 'all') return passes;
+  return passes.filter((pass) => Boolean(pass.revoked) === (state === 'revoked'));
+}
+
+function quantityInState(buyer: BuyerRow, state: TicketStateFilter): number {
+  if (state === 'all' || !buyerPasses(buyer).length) return Number(buyer.quantity || 1);
+  return passesInState(buyer, state).length;
+}
+
+function buyerMatchesFilters(buyer: BuyerRow, filters: BuyerFilters) {
+  const payment = buyer.status || 'pending';
+  if (filters.payment !== 'all' && payment !== filters.payment) return false;
+  if (filters.ticketName && (buyer.ticketName || '') !== filters.ticketName) return false;
+  if (filters.ticketState !== 'all' && !passesInState(buyer, filters.ticketState).length) {
+    // Unpaid purchases have no ticket codes yet, so there is nothing revoked about them.
+    if (filters.ticketState === 'revoked' || buyerPasses(buyer).length) return false;
+  }
+  return buyerMatchesSearch(buyer, filters.search);
+}
+
+function FilterPills<T extends string>({
+  label,
+  options,
+  value,
+  counts,
+  onChange,
+}: {
+  label: string;
+  options: Array<{ value: T; label: string; activeClass: string }>;
+  value: T;
+  counts?: Record<T, number>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="text-sm text-foreground">
+      {label}
+      <div className="mt-1 flex w-max max-w-full flex-wrap rounded-xl border border-border bg-background p-1" role="group" aria-label={label}>
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            onClick={() => onChange(option.value)}
+            className={`whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
+              value === option.value ? option.activeClass : 'text-foreground/70 hover:bg-muted'
+            }`}
+          >
+            {option.label}{counts ? ` (${counts[option.value]})` : ''}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function buyerMatchesSearch(buyer: BuyerRow, search: string) {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return true;
+  const codes = [buyer.ticketCode, ...(buyer.ticketCodes || []), ...(buyer.passes || []).map((pass) => pass.code)];
+  const text = [buyer.name, buyer.email, buyer.phone, buyer.couponCode, ...codes].filter(Boolean).join(' ').toLowerCase();
+  if (text.includes(needle)) return true;
+  // "0991 234 567" should still find a phone saved as "+265991234567".
+  const digits = needle.replace(/\D/g, '');
+  const phoneDigits = String(buyer.phone || '').replace(/\D/g, '');
+  return digits.length >= 4 && phoneDigits.includes(digits.replace(/^0/, ''));
+}
+
 function exportFileSlug(title: string) {
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   return slug || 'event';
@@ -390,7 +482,11 @@ export default function ManageEventPage() {
   const [exporting, setExporting] = useState<'tickets' | 'registrations' | null>(null);
   const [ticketFilter, setTicketFilter] = useState('');
   const [buyerSearch, setBuyerSearch] = useState('');
-  const [buyerStatusFilter, setBuyerStatusFilter] = useState<'all' | 'completed' | 'pending'>('all');
+  const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all');
+  const [ticketStateFilter, setTicketStateFilter] = useState<TicketStateFilter>('all');
+  const [exportFilters, setExportFilters] = useState<BuyerFilters | null>(null);
+  const [exportBuyers, setExportBuyers] = useState<BuyerRow[] | null>(null);
+  const [exportStatus, setExportStatus] = useState('');
   const [resendingId, setResendingId] = useState<string | null>(null);
   const [whatsAppTarget, setWhatsAppTarget] = useState<TicketWhatsAppTarget | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<null | { buyer: BuyerRow; codes: string[] }>(null);
@@ -485,14 +581,32 @@ export default function ManageEventPage() {
     return collected;
   }, [token]);
 
-  const exportTickets = async (format: 'excel' | 'pdf') => {
-    setExporting('tickets');
-    setStatus('');
+  // Opens with the filters already set on the page, and loads every purchase so the preview is exact.
+  const openExport = async () => {
+    setExportFilters({
+      payment: paymentFilter,
+      ticketState: ticketStateFilter,
+      ticketName: ticketFilter,
+      search: buyerSearch.trim(),
+    });
+    setExportBuyers(null);
+    setExportStatus('');
     try {
-      const query = ticketFilter ? `?ticketName=${encodeURIComponent(ticketFilter)}` : '';
-      const payments = await fetchAllPages(`/api/admin/events/${eventId}/payments${query}`, 'payments') as BuyerRow[];
+      setExportBuyers(await fetchAllPages(`/api/admin/events/${eventId}/payments`, 'payments') as BuyerRow[]);
+    } catch (error) {
+      setExportStatus(error instanceof Error ? error.message : 'Unable to load ticket purchases.');
+    }
+  };
+
+  const exportTickets = async (format: 'excel' | 'pdf') => {
+    if (!exportFilters || !exportBuyers) return;
+    const { payment, ticketState, ticketName, search } = exportFilters;
+    setExporting('tickets');
+    setExportStatus('');
+    try {
+      const payments = exportBuyers.filter((buyer) => buyerMatchesFilters(buyer, exportFilters));
       if (!payments.length) {
-        setStatus('There are no ticket purchases to export.');
+        setExportStatus('There are no ticket purchases to export for these choices.');
         return;
       }
       const columns: ExportColumn[] = [
@@ -507,13 +621,13 @@ export default function ManageEventPage() {
         { key: 'redeemed', label: 'Redeemed' },
       ];
       const rows: Array<Record<string, string>> = payments.map((buyer) => {
-        const passes = buyerPasses(buyer);
+        const passes = passesInState(buyer, ticketState);
         return {
           name: buyer.name || '',
           email: buyer.email || '',
           phone: buyer.phone || '',
           ticketType: buyer.ticketName || '',
-          quantity: String(buyer.quantity || 1),
+          quantity: String(quantityInState(buyer, ticketState)),
           amount: formatMoney(buyer.amount, buyer.currency),
           ticketCode: passes.map((pass) => pass.code).join(', '),
           status: buyer.status || 'pending',
@@ -522,7 +636,7 @@ export default function ManageEventPage() {
       });
       const sold = payments.filter((buyer) => buyer.status === 'completed');
       const ticketsSold = sold.reduce((sum, buyer) => sum + buyerActiveQuantity(buyer), 0);
-      const revokedCount = sold.reduce((sum, buyer) => sum + buyerPasses(buyer).filter((pass) => pass.revoked).length, 0);
+      const revokedCount = payments.reduce((sum, buyer) => sum + passesInState(buyer, ticketState).filter((pass) => pass.revoked).length, 0);
       const amountTotals = new Map<string, number>();
       for (const buyer of sold) {
         const code = buyer.currency || currency;
@@ -540,35 +654,45 @@ export default function ManageEventPage() {
         byType.set(name, current);
       }
       rows.push(emptyExportRow(columns));
-      for (const [name, group] of byType) {
-        const groupAmounts = new Map<string, number>();
-        for (const buyer of group.rows) {
-          const code = buyer.currency || currency;
-          groupAmounts.set(code, (groupAmounts.get(code) || 0) + Number(buyer.amount || 0));
+      const includesSales = payment !== 'pending' && ticketState !== 'revoked';
+      if (includesSales) {
+        for (const [name, group] of byType) {
+          const groupAmounts = new Map<string, number>();
+          for (const buyer of group.rows) {
+            const code = buyer.currency || currency;
+            groupAmounts.set(code, (groupAmounts.get(code) || 0) + Number(buyer.amount || 0));
+          }
+          rows.push({
+            ...emptyExportRow(columns),
+            name: `SOLD — ${name}`,
+            ticketType: name,
+            quantity: String(group.quantity),
+            amount: [...groupAmounts.entries()].map(([code, amount]) => formatMoney(amount, code)).join(' · '),
+          });
         }
         rows.push({
           ...emptyExportRow(columns),
-          name: `SOLD — ${name}`,
-          ticketType: name,
-          quantity: String(group.quantity),
-          amount: [...groupAmounts.entries()].map(([code, amount]) => formatMoney(amount, code)).join(' · '),
+          name: 'TOTAL TICKETS SOLD (excludes revoked)',
+          quantity: String(ticketsSold),
+          amount: totalAmount,
+        });
+      } else if (ticketState !== 'revoked') {
+        rows.push({
+          ...emptyExportRow(columns),
+          name: 'TOTAL PENDING (not paid)',
+          quantity: String(payments.reduce((sum, buyer) => sum + Number(buyer.quantity || 1), 0)),
         });
       }
-      rows.push({
-        ...emptyExportRow(columns),
-        name: 'TOTAL TICKETS SOLD (excludes revoked)',
-        quantity: String(ticketsSold),
-        amount: totalAmount,
-      });
       if (revokedCount > 0) {
         rows.push({
           ...emptyExportRow(columns),
-          name: 'REVOKED (not counted in total above)',
+          name: includesSales ? 'REVOKED (not counted in total above)' : 'TOTAL TICKETS REVOKED',
           quantity: String(revokedCount),
         });
       }
-      if (format === 'pdf') {
-        const summaryTickets = (kpis?.tickets || []).filter((ticket) => !ticketFilter || ticket.name === ticketFilter);
+      // These figures cover the whole event, so leave them out of a narrower export.
+      if (format === 'pdf' && includesSales && !search) {
+        const summaryTickets = (kpis?.tickets || []).filter((ticket) => !ticketName || ticket.name === ticketName);
         rows.push(emptyExportRow(columns));
         rows.push({
           ...emptyExportRow(columns),
@@ -592,10 +716,15 @@ export default function ManageEventPage() {
       }
       const day = new Date().toISOString().slice(0, 10);
       const slug = exportFileSlug(event?.title || 'event');
-      const scope = ticketFilter ? ` — ${ticketFilter}` : '';
+      const scopeParts = [
+        payment === 'all' ? '' : payment === 'completed' ? 'Completed' : 'Pending',
+        ticketState === 'all' ? '' : ticketState === 'active' ? 'Not revoked' : 'Revoked',
+      ].filter(Boolean);
+      const scope = [ticketName, scopeParts.join(', '), search ? `Search: ${search}` : ''].filter(Boolean).map((part) => ` — ${part}`).join('');
+      const fileScope = scopeParts.map((part) => `-${exportFileSlug(part)}`).join('');
       if (format === 'excel') {
         downloadRegistrationsExcel({
-          fileName: `${slug}-tickets-${day}.xls`,
+          fileName: `${slug}-tickets${fileScope}-${day}.xls`,
           sheetName: 'Tickets bought',
           columns,
           rows,
@@ -603,13 +732,14 @@ export default function ManageEventPage() {
       } else {
         await downloadRegistrationsPdf({
           title: `${event?.title || 'Event'} tickets bought${scope}`,
-          fileName: `${slug}-tickets-${day}.pdf`,
+          fileName: `${slug}-tickets${fileScope}-${day}.pdf`,
           columns,
           rows,
         });
       }
+      setExportFilters(null);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Unable to export ticket purchases.');
+      setExportStatus(error instanceof Error ? error.message : 'Unable to export ticket purchases.');
     } finally {
       setExporting(null);
     }
@@ -697,33 +827,34 @@ export default function ManageEventPage() {
 
   const registrationForm = parseEventForm(event?.registrationForm);
 
-  // Buyers of the chosen ticket type, before the status and search filters.
-  const typeBuyers = useMemo(() => {
-    if (!ticketFilter) return buyers;
-    return buyers.filter((buyer) => (buyer.ticketName || '') === ticketFilter);
-  }, [buyers, ticketFilter]);
+  const buyerFilters = useMemo<BuyerFilters>(
+    () => ({ payment: paymentFilter, ticketState: ticketStateFilter, ticketName: ticketFilter, search: buyerSearch }),
+    [paymentFilter, ticketStateFilter, ticketFilter, buyerSearch],
+  );
 
-  const buyerStatusCounts = useMemo(() => {
-    const completed = typeBuyers.filter((buyer) => buyer.status === 'completed').length;
-    const pending = typeBuyers.filter((buyer) => (buyer.status || 'pending') === 'pending').length;
-    return { all: typeBuyers.length, completed, pending };
-  }, [typeBuyers]);
+  const visibleBuyers = useMemo(
+    () => buyers.filter((buyer) => buyerMatchesFilters(buyer, buyerFilters)),
+    [buyers, buyerFilters],
+  );
 
-  const visibleBuyers = useMemo(() => {
-    const needle = buyerSearch.trim().toLowerCase();
-    const digits = needle.replace(/\D/g, '');
-    return typeBuyers.filter((buyer) => {
-      if (buyerStatusFilter === 'completed' && buyer.status !== 'completed') return false;
-      if (buyerStatusFilter === 'pending' && (buyer.status || 'pending') !== 'pending') return false;
-      if (!needle) return true;
-      const codes = [buyer.ticketCode, ...(buyer.ticketCodes || []), ...(buyer.passes || []).map((pass) => pass.code)];
-      const text = [buyer.name, buyer.email, buyer.phone, buyer.couponCode, ...codes].filter(Boolean).join(' ').toLowerCase();
-      if (text.includes(needle)) return true;
-      // "0991 234 567" should still find a phone saved as "+265991234567".
-      const phoneDigits = String(buyer.phone || '').replace(/\D/g, '');
-      return digits.length >= 4 && phoneDigits.includes(digits.replace(/^0/, ''));
-    });
-  }, [typeBuyers, buyerSearch, buyerStatusFilter]);
+  // Each count is what you would see after clicking that button, with the other filters kept.
+  const filterCounts = useMemo(() => {
+    const count = (change: Partial<BuyerFilters>) =>
+      buyers.filter((buyer) => buyerMatchesFilters(buyer, { ...buyerFilters, ...change })).length;
+    return {
+      payment: { all: count({ payment: 'all' }), completed: count({ payment: 'completed' }), pending: count({ payment: 'pending' }) },
+      ticketState: { all: count({ ticketState: 'all' }), active: count({ ticketState: 'active' }), revoked: count({ ticketState: 'revoked' }) },
+    };
+  }, [buyers, buyerFilters]);
+
+  const exportPreview = useMemo(() => {
+    if (!exportFilters || !exportBuyers) return null;
+    const matches = exportBuyers.filter((buyer) => buyerMatchesFilters(buyer, exportFilters));
+    return {
+      purchases: matches.length,
+      tickets: matches.reduce((sum, buyer) => sum + quantityInState(buyer, exportFilters.ticketState), 0),
+    };
+  }, [exportFilters, exportBuyers]);
 
   const persistTickets = async (rows: EventTicketDraft[], nextCurrency = currency) => {
     if (!token) return false;
@@ -1256,34 +1387,6 @@ export default function ManageEventPage() {
                   ))}
                 </select>
               </label>
-              <div className="text-sm text-foreground">
-                Status
-                <div className="mt-1 flex rounded-xl border border-border bg-background p-1" role="group" aria-label="Filter by payment status">
-                  {([
-                    ['all', 'All', buyerStatusCounts.all],
-                    ['completed', 'Completed', buyerStatusCounts.completed],
-                    ['pending', 'Pending', buyerStatusCounts.pending],
-                  ] as const).map(([value, label, count]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      aria-pressed={buyerStatusFilter === value}
-                      onClick={() => setBuyerStatusFilter(value)}
-                      className={`whitespace-nowrap rounded-lg px-3 py-1 text-xs font-medium transition-colors ${
-                        buyerStatusFilter === value
-                          ? value === 'completed'
-                            ? 'bg-emerald-600 text-white'
-                            : value === 'pending'
-                              ? 'bg-amber-500 text-white'
-                              : 'bg-primary text-primary-foreground'
-                          : 'text-foreground/70 hover:bg-muted'
-                      }`}
-                    >
-                      {label} ({count})
-                    </button>
-                  ))}
-                </div>
-              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
@@ -1303,15 +1406,15 @@ export default function ManageEventPage() {
                 <Mail className="h-4 w-4" />
                 Send ticket
               </Button>
-              <Button type="button" variant="outline" size="sm" disabled={exporting === 'tickets'} onClick={() => void exportTickets('excel')}>
-                <FileSpreadsheet className="h-4 w-4" />
-                Excel
-              </Button>
-              <Button type="button" variant="outline" size="sm" disabled={exporting === 'tickets'} onClick={() => void exportTickets('pdf')}>
-                <FileText className="h-4 w-4" />
-                PDF
+              <Button type="button" variant="outline" size="sm" disabled={exporting === 'tickets'} onClick={() => void openExport()}>
+                <Download className="h-4 w-4" />
+                Export
               </Button>
             </div>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <FilterPills label="Payment" options={PAYMENT_OPTIONS} value={paymentFilter} counts={filterCounts.payment} onChange={setPaymentFilter} />
+            <FilterPills label="Tickets" options={TICKET_STATE_OPTIONS} value={ticketStateFilter} counts={filterCounts.ticketState} onChange={setTicketStateFilter} />
           </div>
           {visibleBuyers.length === 0 ? (
             <p className="text-sm text-foreground/60">
@@ -1335,6 +1438,7 @@ export default function ManageEventPage() {
                 <tbody>
                   {visibleBuyers.map((buyer) => {
                     const passes = buyerPasses(buyer);
+                    const shownPasses = passesInState(buyer, ticketStateFilter);
                     return (
                     <tr key={buyer.id} className="border-t border-border/60">
                       <td className="px-3 py-3">
@@ -1343,7 +1447,7 @@ export default function ManageEventPage() {
                         {buyer.phone ? <p className="text-xs text-foreground/60">{buyer.phone}</p> : null}
                       </td>
                       <td className="px-3 py-3 text-foreground/70">{buyer.ticketName || '—'}</td>
-                      <td className="px-3 py-3 text-foreground/70">{buyer.quantity || 1}</td>
+                      <td className="px-3 py-3 text-foreground/70">{quantityInState(buyer, ticketStateFilter)}</td>
                       <td className="px-3 py-3 text-foreground/70">
                         <p>{formatMoney(buyer.amount, buyer.currency)}</p>
                         {buyer.couponCode ? (
@@ -1354,7 +1458,7 @@ export default function ManageEventPage() {
                         ) : null}
                       </td>
                       <td className="px-3 py-3 font-mono text-xs text-foreground/80">
-                        {passes.length ? passes.map((pass) => (
+                        {shownPasses.length ? shownPasses.map((pass) => (
                           <div key={pass.code} className="flex min-h-7 items-center gap-2">
                             <span className={pass.revoked ? 'text-red-600 line-through' : undefined}>{pass.code}</span>
                             {buyer.status === 'completed' ? (
@@ -1382,7 +1486,7 @@ export default function ManageEventPage() {
                       </td>
                       <td className="px-3 py-3 capitalize text-foreground/70">{buyer.status || 'pending'}</td>
                       <td className="px-3 py-3">
-                        {passes.length ? passes.map((pass) => (
+                        {shownPasses.length ? shownPasses.map((pass) => (
                           <p
                             key={pass.code}
                             className={`flex min-h-7 items-center ${pass.revoked ? 'text-red-600' : pass.redeemed ? 'text-emerald-700' : 'text-foreground/60'}`}
@@ -1580,6 +1684,83 @@ export default function ManageEventPage() {
         }}
         onClose={() => setWhatsAppTarget(null)}
       />
+
+      <Dialog open={Boolean(exportFilters)} onOpenChange={(open) => { if (!open && exporting !== 'tickets') setExportFilters(null); }}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Export ticket purchases</DialogTitle>
+            <DialogDescription>Choose what goes in the file. This does not change the filters on the page.</DialogDescription>
+          </DialogHeader>
+          {exportFilters ? (
+            <div className="space-y-4">
+              <FilterPills
+                label="Payment"
+                options={PAYMENT_OPTIONS}
+                value={exportFilters.payment}
+                onChange={(payment) => setExportFilters((current) => (current ? { ...current, payment } : current))}
+              />
+              <FilterPills
+                label="Tickets"
+                options={TICKET_STATE_OPTIONS}
+                value={exportFilters.ticketState}
+                onChange={(ticketState) => setExportFilters((current) => (current ? { ...current, ticketState } : current))}
+              />
+              <label className="block text-sm text-foreground">
+                Ticket type
+                <select
+                  value={exportFilters.ticketName}
+                  onChange={(change) => {
+                    const ticketName = change.target.value;
+                    setExportFilters((current) => (current ? { ...current, ticketName } : current));
+                  }}
+                  className={`${inputClass} mt-1`}
+                >
+                  <option value="">All ticket types</option>
+                  {ticketTypeOptions.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+              {exportFilters.search ? (
+                <button
+                  type="button"
+                  onClick={() => setExportFilters((current) => (current ? { ...current, search: '' } : current))}
+                  className="inline-flex items-center gap-1 rounded-full border border-border px-3 py-1 text-xs text-foreground/70 hover:bg-muted"
+                  aria-label="Remove search from export"
+                >
+                  Search: {exportFilters.search}
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
+              <div className="rounded-xl border border-border/70 bg-muted/30 p-3 text-sm" aria-live="polite">
+                {exportStatus ? (
+                  <p className="text-red-600">{exportStatus}</p>
+                ) : !exportPreview ? (
+                  <p className="text-foreground/60">Counting purchases...</p>
+                ) : exportPreview.purchases === 0 ? (
+                  <p className="text-foreground/60">Nothing matches these choices.</p>
+                ) : (
+                  <p className="text-foreground">
+                    <span className="font-semibold">{exportPreview.purchases}</span> {exportPreview.purchases === 1 ? 'purchase' : 'purchases'}
+                    {' · '}
+                    <span className="font-semibold">{exportPreview.tickets}</span> {exportPreview.tickets === 1 ? 'ticket' : 'tickets'} will be exported
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={exporting === 'tickets' || !exportPreview?.purchases} onClick={() => void exportTickets('excel')}>
+              <FileSpreadsheet className="h-4 w-4" />
+              Excel
+            </Button>
+            <Button type="button" disabled={exporting === 'tickets' || !exportPreview?.purchases} onClick={() => void exportTickets('pdf')}>
+              <FileText className="h-4 w-4" />
+              PDF
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(revokeTarget)} onOpenChange={(open) => { if (!open && !revoking) setRevokeTarget(null); }}>
         <DialogContent className="sm:max-w-lg">
